@@ -1,5 +1,5 @@
 # deterministic host toolchain. the avr firmware pins its own nightly toolchain
 # via firmware/rust-toolchain.toml and is built separately.
 [tools]
-rust = "1.95.0"
+rust = "1.100.1"
 uv = "latest"

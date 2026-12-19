@@ -7,7 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-serde.workspace = true
 # preserve_order keeps object keys in insertion order so the json wire bytes
 # match the upstream python dict ordering exactly.
 serde_json = { workspace = true, features = ["preserve_order"] }

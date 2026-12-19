@@ -19,16 +19,27 @@ base also lives here, but it is early and HIGHLY EXPERIMENTAL -- see
 
 ## install
 
-each tagged release attaches a static, self-contained linux x86-64 binary built
-by the release workflow -- no runtime dependencies, just drop it on your PATH.
-download the latest, verify its checksum, and install it:
+each tagged release attaches prebuilt archives for linux (`x86_64` and `aarch64`
+static musl) and macos (`aarch64` and `x86_64`), plus a sorted `SHA256SUMS`
+file. install with [reap](https://github.com/khimaros/reap):
 
 ```
-base=https://github.com/khimaros/sextant/releases/latest/download
-curl -LO $base/sextant-x86_64-linux-musl
-curl -LO $base/sextant-x86_64-linux-musl.sha256
-sha256sum -c sextant-x86_64-linux-musl.sha256
-install -Dm755 sextant-x86_64-linux-musl ~/.local/bin/sextant
+reap install https://github.com/khimaros/sextant
+```
+
+or download an archive manually, verify its checksum, and extract `sextant` onto
+your PATH:
+
+```
+tag=v0.2.0
+target=x86_64-unknown-linux-musl
+archive=sextant-${tag}-${target}.tar.gz
+base=https://github.com/khimaros/sextant/releases/download/${tag}
+curl -LO "$base/$archive"
+curl -LO "$base/SHA256SUMS"
+grep "$archive" SHA256SUMS | sha256sum -c -
+tar -xzf "$archive"
+install -Dm755 "sextant-${tag}-${target}/sextant" ~/.local/bin/sextant
 ```
 
 then run `sextant init` once to extract the default profiles and helper scripts

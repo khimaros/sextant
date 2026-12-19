@@ -33,15 +33,44 @@ build: ## build the host workspace (debug)
 release: ## build the host workspace (release)
 	$(CARGO) build --release
 
-# static release binary: musl yields a portable, self-contained executable that
-# the release workflow uploads as a github release asset.
-MUSL_TARGET := x86_64-unknown-linux-musl
-DIST_BIN := target/$(MUSL_TARGET)/release/sextant
+# release packaging: defaults to a static linux x86-64 musl archive; override
+# DIST_TARGET and DIST_TAG for other targets (used locally and by CI).
+DIST_TARGET ?= x86_64-unknown-linux-musl
+DIST_TAG ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
+DIST_DIR := dist
+DIST_NAME := sextant-$(DIST_TAG)-$(DIST_TARGET)
+DIST_BIN := target/$(DIST_TARGET)/release/sextant
+DIST_ARCHIVE := $(DIST_DIR)/$(DIST_NAME).tar.gz
+REMAP_FLAGS := --remap-path-prefix=$(CURDIR)=/src --remap-path-prefix=$(HOME)=/build$(if $(CARGO_HOME), --remap-path-prefix=$(CARGO_HOME)=/cargo,)
 
 .PHONY: dist
-dist: ## build the static (musl) release binary
-	$(CARGO) build --release --target $(MUSL_TARGET) -p $(CLI)
-	@echo "dist: $(DIST_BIN)"
+dist: ## build and package a release archive (override DIST_TARGET / DIST_TAG)
+	RUSTFLAGS="$(REMAP_FLAGS)" \
+	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld" \
+	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-self-contained=yes $(REMAP_FLAGS)" \
+	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld" \
+	CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-self-contained=yes $(REMAP_FLAGS)" \
+	$(CARGO) build --release --locked --target $(DIST_TARGET) -p $(CLI)
+	rm -rf "$(DIST_DIR)/$(DIST_NAME)"
+	mkdir -p "$(DIST_DIR)/$(DIST_NAME)"
+	cp "$(DIST_BIN)" "$(DIST_DIR)/$(DIST_NAME)/"
+	for f in LICENSE README.md; do \
+		[ -f "$$f" ] && cp "$$f" "$(DIST_DIR)/$(DIST_NAME)/"; \
+	done
+	COPYFILE_DISABLE=1 tar -C "$(DIST_DIR)" -czf "$(DIST_ARCHIVE)" "$(DIST_NAME)"
+	rm -rf "$(DIST_DIR)/$(DIST_NAME)"
+	@echo "dist: $(DIST_ARCHIVE)"
+
+.PHONY: dist-checksums
+dist-checksums: ## write sorted SHA256SUMS for archives in dist/
+	( cd "$(DIST_DIR)" && LC_ALL=C sha256sum sextant-* > SHA256SUMS )
+
+LEVEL ?= minor
+VERSION ?=
+
+.PHONY: bump
+bump: ## bump Cargo.toml + Cargo.lock version (LEVEL=minor|patch|major, VERSION=X.Y.Z)
+	python3 scripts/bump.py --level "$(LEVEL)" $(if $(VERSION),--version "$(VERSION)",)
 
 .PHONY: check
 check: ## type-check the host workspace
@@ -65,10 +94,11 @@ lint: ## run clippy (warnings as errors)
 	$(CARGO) clippy --all-targets -- -D warnings
 
 .PHONY: precommit
-precommit: ## fmt check + lint + test (run before committing)
+precommit: ## fmt check + lint + test + release check (run before committing)
 	$(CARGO) fmt --check
 	$(MAKE) lint
 	$(MAKE) test
+	python3 e2e/test_release_workflow.py
 
 .PHONY: setup
 setup: ## install toolchains (mise) and fetch dependencies
@@ -78,7 +108,7 @@ setup: ## install toolchains (mise) and fetch dependencies
 .PHONY: clean
 clean: ## remove build artifacts
 	$(CARGO) clean
-	rm -rf ./out
+	rm -rf ./out ./dist ./firmware/target ./e2e/.pytest_cache ./e2e/__pycache__
 
 # the device, demo, console, map, upload, and reboot operations are now `sextant`
 # subcommands (see `sextant --help`); they are no longer wrapped as make targets.

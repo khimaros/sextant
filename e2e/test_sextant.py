@@ -13,6 +13,13 @@ from conftest import ASSETS, REPO_ROOT, run_cli, run_cli_status
 FIXTURES = REPO_ROOT / "e2e" / "fixtures"
 
 
+def test_version_flag():
+    out = run_cli("--version").strip()
+    assert out.startswith("sextant ")
+    version = out.split(" ", 1)[1]
+    assert len(version.split(".")) == 3
+
+
 def test_devices_lists_the_simulator():
     # the in-memory fake is always selectable, even with no hardware attached.
     out = run_cli("devices")

@@ -1,43 +1,112 @@
-# build the static sextant binary and attach it to a github release whenever a
-# vX.Y.Z tag is pushed (directly, or by publishing a release from the github ui,
-# which pushes the tag). tagging is the maintainer's action; this workflow only
-# packages and uploads.
+# build release archives and attach them to a github release on pushed vX.Y.Z tags.
+# build and packaging logic lives in Makefile (`make dist`) so releases are
+# reproducible locally and across forges.
 name: release
 
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]*.[0-9]*.[0-9]*"
 
 permissions:
-  contents: write # create/update the release and upload assets
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  MISE_AUTO_INSTALL: "0"
 
 jobs:
-  release:
+  check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # the pinned toolchain (rust + the musl target prereq) comes from mise.toml,
-      # so CI builds with the same rust the repo develops against.
-      - uses: jdx/mise-action@v2
-      - run: rustup target add x86_64-unknown-linux-musl
-
-      # do not ship a binary that fails its own tests.
-      - run: cargo test --locked
-
-      - run: make dist
-
-      # stage the artifact under a stable, descriptive asset name, with a checksum.
-      - name: stage release artifact
+      - name: validate tag format and manifest version
         run: |
-          mkdir -p dist
-          cp target/x86_64-unknown-linux-musl/release/sextant dist/sextant-x86_64-linux-musl
-          ( cd dist && sha256sum sextant-x86_64-linux-musl > sextant-x86_64-linux-musl.sha256 )
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag $GITHUB_REF_NAME does not match vX.Y.Z" >&2
+            exit 1
+          fi
+          tag_ver="${GITHUB_REF_NAME#v}"
+          pkg_ver="$(python3 -c 'import tomllib; d = tomllib.load(open("Cargo.toml", "rb")); print(d.get("package", {}).get("version") or d.get("workspace", {}).get("package", {}).get("version", ""))')"
+          if [[ "$pkg_ver" != "$tag_ver" ]]; then
+            echo "Cargo.toml version ($pkg_ver) != tag ($GITHUB_REF_NAME)" >&2
+            exit 1
+          fi
 
-      - uses: softprops/action-gh-release@v2
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          files: |
-            dist/sextant-x86_64-linux-musl
-            dist/sextant-x86_64-linux-musl.sha256
-          fail_on_unmatched_files: true
+          install_args: rust
+
+      - name: run tests
+        run: cargo test --locked
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-latest
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: rust
+
+      - name: add rust target
+        shell: bash
+        run: rustup target add "${{ matrix.target }}"
+
+      - name: build and package release archive
+        shell: bash
+        run: make dist DIST_TARGET="${{ matrix.target }}" DIST_TAG="$GITHUB_REF_NAME"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sextant-${{ matrix.target }}
+          path: dist/sextant-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: write checksums
+        working-directory: dist
+        run: LC_ALL=C sha256sum sextant-* > SHA256SUMS
+
+      - name: publish github release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" \
+              --verify-tag \
+              --generate-notes
+          fi

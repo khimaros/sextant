@@ -29,6 +29,7 @@ use sextant_core::{
 #[derive(Parser)]
 #[command(
     name = "sextant",
+    version,
     about = "take control of your palette / monogram device"
 )]
 struct Cli {

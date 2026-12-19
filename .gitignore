@@ -3,8 +3,9 @@
 /firmware/target
 **/*.rs.bk
 
-# project scratch output
+# project scratch and release staging output
 /out
+/dist
 
 # proprietary reference data: embedded into local builds when present, but not
 # redistributed upstream (obtain separately and drop under resources/).

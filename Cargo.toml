@@ -14,11 +14,10 @@ members = [
 exclude = ["firmware"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/khimaros/sextant"
-authors = ["khimaros <me@khimaros.com>"]
 
 # intended dependency set, declared once for the workspace and wired into crates
 # as the matching phase lands (see ROADMAP.md). unused entries are inert -- cargo
@@ -30,7 +29,6 @@ sextant-fake = { path = "crates/sextant-fake" }
 sextant-usb = { path = "crates/sextant-usb" }
 sextant-sim = { path = "crates/sextant-sim" }
 # protocol / data model
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rmpv = "1"
 # cli / runtime
@@ -50,3 +48,4 @@ image = "0.25"
 [profile.release]
 opt-level = 3
 lto = true
+strip = true
