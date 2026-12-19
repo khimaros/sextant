@@ -110,6 +110,12 @@ clean: ## remove build artifacts
 	$(CARGO) clean
 	rm -rf ./out ./dist ./firmware/target ./e2e/.pytest_cache ./e2e/__pycache__
 
+.PHONY: clean-intermediates
+clean-intermediates: ## remove heavy build intermediates while keeping compiled binaries
+	rm -rf target/*/{deps,incremental,build,.fingerprint,examples} \
+		target/*/*/{deps,incremental,build,.fingerprint,examples} \
+		./out ./e2e/.pytest_cache ./e2e/__pycache__
+
 # the device, demo, console, map, upload, and reboot operations are now `sextant`
 # subcommands (see `sextant --help`); they are no longer wrapped as make targets.
 
