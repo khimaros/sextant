@@ -8,10 +8,11 @@
 
 use sextant_core::coordinates::{Orientation, Slot};
 
-pub const DISPLAY_SIZE: (i32, i32) = (1024, 576);
+pub const DISPLAY_SIZE: (i32, i32) = (1280, 800);
 pub const COMPONENT_MARGIN: i32 = 4;
-pub const COMPONENT_COLOR: (u8, u8, u8) = (164, 164, 164);
-pub const COMPONENT_SELECTED_COLOR: (u8, u8, u8) = (164, 164, 255);
+// dark OLED surface (#121215) and elevated selected surface (#232329).
+pub const COMPONENT_COLOR: (u8, u8, u8) = (0x12, 0x12, 0x15);
+pub const COMPONENT_SELECTED_COLOR: (u8, u8, u8) = (0x23, 0x23, 0x29);
 
 /// a pixel rectangle (top-left origin), matching pygame's `Rect`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

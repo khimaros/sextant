@@ -26,11 +26,7 @@ help: ## list available targets
 # --- build / test ---
 
 .PHONY: build
-build: ## build the host workspace (debug)
-	$(CARGO) build
-
-.PHONY: release
-release: ## build the host workspace (release)
+build: ## build the host workspace (release)
 	$(CARGO) build --release
 
 # release packaging: defaults to a static linux x86-64 musl archive; override
@@ -45,6 +41,7 @@ REMAP_FLAGS := --remap-path-prefix=$(CURDIR)=/src --remap-path-prefix=$(HOME)=/b
 
 .PHONY: dist
 dist: ## build and package a release archive (override DIST_TARGET / DIST_TAG)
+	rustup target list --installed | grep -qx "$(DIST_TARGET)" || rustup target add "$(DIST_TARGET)"
 	RUSTFLAGS="$(REMAP_FLAGS)" \
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld" \
 	CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-self-contained=yes $(REMAP_FLAGS)" \
@@ -65,6 +62,9 @@ dist: ## build and package a release archive (override DIST_TARGET / DIST_TAG)
 dist-checksums: ## write sorted SHA256SUMS for archives in dist/
 	( cd "$(DIST_DIR)" && LC_ALL=C sha256sum sextant-* > SHA256SUMS )
 
+.PHONY: release
+release: dist dist-checksums ## package release archive and SHA256SUMS into dist/
+
 LEVEL ?= minor
 VERSION ?=
 
@@ -77,12 +77,14 @@ check: ## type-check the host workspace
 	$(CARGO) check
 
 .PHONY: test
-test: ## run rust unit + integration tests
+test: ## run rust unit + integration tests and workflow/media checks
 	$(CARGO) test
+	python3 e2e/test_release_workflow.py
+	python3 e2e/test_media.py
 
 .PHONY: test-e2e
-test-e2e: ## run python end-to-end tests (uv)
-	@if [ -f e2e/pyproject.toml ]; then cd e2e && uv run pytest; \
+test-e2e: build ## run python end-to-end tests against the release binary (uv)
+	@if [ -f e2e/pyproject.toml ]; then cd e2e && SEXTANT_BIN="$(CURDIR)/target/release/sextant" uv run pytest; \
 	else echo "test-e2e: not yet implemented (see ROADMAP.md phase 3)"; fi
 
 .PHONY: fmt
@@ -90,15 +92,12 @@ fmt: ## format the code
 	$(CARGO) fmt
 
 .PHONY: lint
-lint: ## run clippy (warnings as errors)
+lint: ## check formatting and run clippy (warnings as errors)
+	$(CARGO) fmt --check
 	$(CARGO) clippy --all-targets -- -D warnings
 
 .PHONY: precommit
-precommit: ## fmt check + lint + test + release check (run before committing)
-	$(CARGO) fmt --check
-	$(MAKE) lint
-	$(MAKE) test
-	python3 e2e/test_release_workflow.py
+precommit: lint build test ## lint + build + test (run before committing)
 
 .PHONY: setup
 setup: ## install toolchains (mise) and fetch dependencies
@@ -111,13 +110,31 @@ clean: ## remove build artifacts
 	rm -rf ./out ./dist ./firmware/target ./e2e/.pytest_cache ./e2e/__pycache__
 
 .PHONY: clean-intermediates
-clean-intermediates: ## remove heavy build intermediates while keeping compiled binaries
-	rm -rf target/*/{deps,incremental,build,.fingerprint,examples} \
+clean-intermediates: ## remove debug and heavy build intermediates while keeping release binaries
+	rm -rf target/debug \
+		target/*/{deps,incremental,build,.fingerprint,examples} \
 		target/*/*/{deps,incremental,build,.fingerprint,examples} \
+		target/release/lib*.rlib target/release/*.d \
 		./out ./e2e/.pytest_cache ./e2e/__pycache__
 
 # the device, demo, console, map, upload, and reboot operations are now `sextant`
 # subcommands (see `sextant --help`); they are no longer wrapped as make targets.
+
+.PHONY: media
+media: build ## capture deterministic 1280x800 simulator hero screenshot into docs/media/hero.png
+	@mkdir -p docs/media
+	@tmp_cfg="$$(mktemp -d)"; \
+	trap 'rm -rf "$$tmp_cfg"' EXIT; \
+	XDG_CONFIG_HOME="$$tmp_cfg" ./target/release/sextant init >/dev/null; \
+	XDG_CONFIG_HOME="$$tmp_cfg" \
+	LIBGL_ALWAYS_SOFTWARE=1 \
+	SEXTANT_SCREENSHOT="$(CURDIR)/docs/media/hero.png" \
+	SEXTANT_SELECTED=2 \
+	xvfb-run -a -s "-screen 0 1280x800x24" \
+		./target/release/sextant --device simulator --fake-layout prokit \
+			--profiles multifunction-buttons connect --display
+	@if command -v optipng >/dev/null 2>&1; then optipng -o2 -quiet docs/media/hero.png; fi
+	@echo "media: docs/media/hero.png"
 
 # --- assets ---
 

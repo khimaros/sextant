@@ -7,6 +7,7 @@
 
 use macroquad::prelude::*;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use sextant_core::component::kind;
 use sextant_core::{image, resources, Configuration, Controller, Device, RenderComponent};
@@ -19,12 +20,21 @@ use crate::geometry::{
 use crate::input::{key_action, SimAction};
 
 const INJECT_AMOUNT: i64 = 8;
-// magnetic edge connectors render as small metallic dots; the base / core top
+const SCREENSHOT_SETTLE_FRAMES: u32 = 6;
+// dark OLED brand palette (--bg #09090b, --surface #121215, --border #232329,
+// --fg #ececee, --muted #8b8b92, --accent #f472b6 rose).
+const BG_COLOR: Color = Color::from_rgba(0x09, 0x09, 0x0b, 255);
+const SURFACE_COLOR: Color = Color::from_rgba(0x12, 0x12, 0x15, 248);
+const BORDER_COLOR: Color = Color::from_rgba(0x23, 0x23, 0x29, 255);
+const FG_COLOR: Color = Color::from_rgba(0xec, 0xec, 0xee, 255);
+const MUTED_COLOR: Color = Color::from_rgba(0x8b, 0x8b, 0x92, 255);
+const ACCENT_COLOR: Color = Color::from_rgba(0xf4, 0x72, 0xb6, 255);
+// magnetic edge connectors render as neutral metallic dots; the base / core top
 // edge is instead a usb port (a dark recessed slot). the attachment point (the
-// parent-facing connector) is marked in a distinct color on every module.
-const CONNECTOR_COLOR: Color = Color::new(0.78, 0.66, 0.30, 1.0);
-const USB_COLOR: Color = Color::new(0.12, 0.12, 0.14, 1.0);
-const ATTACHMENT_COLOR: Color = Color::new(1.0, 0.0, 0.0, 1.0);
+// parent-facing connector) is marked in the rose accent on every module.
+const CONNECTOR_COLOR: Color = Color::from_rgba(0x71, 0x71, 0x7a, 255);
+const USB_COLOR: Color = Color::from_rgba(0x09, 0x09, 0x0b, 255);
+const ATTACHMENT_COLOR: Color = ACCENT_COLOR;
 
 fn window_conf() -> Conf {
     Conf {
@@ -80,7 +90,7 @@ async fn amain_device<D: Device>(
         if let Some(driver) = driver.as_mut() {
             driver(&controller);
         }
-        clear_background(BLACK);
+        clear_background(BG_COLOR);
         draw_layout(&controller, selected, &mut textures);
         draw_help(show_help);
         next_frame().await;
@@ -141,11 +151,23 @@ async fn amain(
     }
     controller.wait_for_layout();
 
-    let mut selected: i64 = 0;
+    let screenshot_path = std::env::var("SEXTANT_SCREENSHOT")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let mut selected: i64 = std::env::var("SEXTANT_SELECTED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     let mut show_help = false;
     let mut textures: HashMap<u8, Texture2D> = HashMap::new();
-    fit_window(&controller);
+    if screenshot_path.is_some() {
+        // let initial profile leds and base screen text finish flushing before capture.
+        std::thread::sleep(Duration::from_millis(300));
+    } else {
+        fit_window(&controller);
+    }
 
+    let mut frame: u32 = 0;
     loop {
         if handle_input(&controller, &mut selected, &mut show_help) {
             break;
@@ -153,9 +175,16 @@ async fn amain(
         if let Some(driver) = driver.as_mut() {
             driver(&controller);
         }
-        clear_background(BLACK);
+        clear_background(BG_COLOR);
         draw_layout(&controller, selected, &mut textures);
         draw_help(show_help);
+        if let Some(path) = screenshot_path.as_deref() {
+            frame += 1;
+            if frame >= SCREENSHOT_SETTLE_FRAMES {
+                get_screen_data().export_png(path);
+                break;
+            }
+        }
         next_frame().await;
     }
     controller.close();
@@ -227,35 +256,22 @@ const HELP_BINDINGS: &[(&str, &str)] = &[
 fn draw_help(open: bool) {
     let (sw, sh) = (screen_width(), screen_height());
     if !open {
-        draw_text(
-            "? help",
-            8.0,
-            sh - 8.0,
-            18.0,
-            Color::new(1.0, 1.0, 1.0, 0.5),
-        );
+        draw_text("? help", 10.0, sh - 10.0, 18.0, MUTED_COLOR);
         return;
     }
-    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.7));
+    draw_rectangle(0.0, 0.0, sw, sh, Color::from_rgba(0x09, 0x09, 0x0b, 200));
     let line_h = 26.0;
-    let pad = 24.0;
+    let pad = 26.0;
     let panel_w = sw.min(540.0);
     let panel_h = pad * 2.0 + line_h * (HELP_BINDINGS.len() as f32 + 1.5);
     let (px, py) = ((sw - panel_w) / 2.0, (sh - panel_h) / 2.0);
-    draw_rectangle(px, py, panel_w, panel_h, Color::new(0.09, 0.09, 0.11, 0.97));
-    draw_rectangle_lines(
-        px,
-        py,
-        panel_w,
-        panel_h,
-        2.0,
-        color_of(COMPONENT_SELECTED_COLOR),
-    );
-    draw_text("keybindings", px + pad, py + pad + 14.0, 26.0, WHITE);
+    draw_rectangle(px, py, panel_w, panel_h, SURFACE_COLOR);
+    draw_rectangle_lines(px, py, panel_w, panel_h, 2.0, ACCENT_COLOR);
+    draw_text("keybindings", px + pad, py + pad + 14.0, 26.0, FG_COLOR);
     let mut ty = py + pad + line_h * 2.0;
     for (key, desc) in HELP_BINDINGS {
-        draw_text(key, px + pad, ty, 20.0, color_of(COMPONENT_SELECTED_COLOR));
-        draw_text(desc, px + pad + 170.0, ty, 20.0, WHITE);
+        draw_text(key, px + pad, ty, 20.0, ACCENT_COLOR);
+        draw_text(desc, px + pad + 170.0, ty, 20.0, FG_COLOR);
         ty += line_h;
     }
 }
@@ -397,7 +413,8 @@ fn draw_component(
     textures: &mut HashMap<u8, Texture2D>,
     attachment: (Circle, Edge),
 ) {
-    let body_color = if component.index == selected {
+    let is_selected = component.index == selected;
+    let body_color = if is_selected {
         COMPONENT_SELECTED_COLOR
     } else {
         COMPONENT_COLOR
@@ -409,6 +426,18 @@ fn draw_component(
         geometry.h as f32,
     );
     draw_rectangle(x, y, w, h, color_of(body_color));
+    draw_rectangle_lines(
+        x,
+        y,
+        w,
+        h,
+        if is_selected { 2.0 } else { 1.0 },
+        if is_selected {
+            ACCENT_COLOR
+        } else {
+            BORDER_COLOR
+        },
+    );
     draw_rectangle_lines(
         geometry.led.x as f32,
         geometry.led.y as f32,
@@ -431,16 +460,22 @@ fn draw_component(
         "[{}] {} ({})",
         component.uid, component.index, component.kind_name
     );
-    draw_text(&label, x + inset, y + inset + font_size, font_size, WHITE);
+    draw_text(
+        &label,
+        x + inset,
+        y + inset + font_size,
+        font_size,
+        FG_COLOR,
+    );
     let slot = format!("({}, {})", component.slot.0, component.slot.1);
-    draw_text(&slot, x + inset, y + h - inset, font_size, WHITE);
+    draw_text(&slot, x + inset, y + h - inset, font_size, MUTED_COLOR);
     if let Some(behavior) = component.behavior {
         draw_text(
             behavior,
             x + inset,
             y + h - inset - font_size,
             font_size,
-            WHITE,
+            if is_selected { ACCENT_COLOR } else { FG_COLOR },
         );
     }
 
@@ -458,7 +493,7 @@ fn draw_component(
             x + (w - dims.width) / 2.0,
             y + h / 2.0,
             font_size,
-            WHITE,
+            FG_COLOR,
         );
     }
 }

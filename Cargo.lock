@@ -1440,7 +1440,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "image 0.25.10",
@@ -1466,11 +1466,11 @@ dependencies = [
 
 [[package]]
 name = "sextant-failsafe"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "sextant-fake"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossbeam-channel",
  "serde_json",
@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-sim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "macroquad",
  "serde_json",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "sextant-usb"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nusb",
  "sextant-core",

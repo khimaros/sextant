@@ -2,4 +2,5 @@
 # via firmware/rust-toolchain.toml and is built separately.
 [tools]
 rust = "1.100.1"
-uv = "latest"
+python = "3.13.18"
+uv = "0.14.0"

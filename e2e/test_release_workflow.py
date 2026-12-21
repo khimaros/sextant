@@ -13,6 +13,7 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = REPO_ROOT / ".github/workflows/release.yml"
+RELEASE_NOTES = REPO_ROOT / ".github/release-notes.md"
 MAKEFILE = REPO_ROOT / "Makefile"
 CARGO_TOML = REPO_ROOT / "Cargo.toml"
 BUMP_SCRIPT = REPO_ROOT / "scripts/bump.py"
@@ -172,6 +173,49 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 self.assertIn(f'version = "{expected}"', manifest.read_text("utf-8"))
                 self.assertIn(f'git commit -am "release v{expected}"', proc.stdout)
                 self.assertIn(f"git tag v{expected}", proc.stdout)
+
+    def test_release_notes_template(self):
+        self.assertTrue(RELEASE_NOTES.is_file(), ".github/release-notes.md must exist")
+        notes = RELEASE_NOTES.read_text(encoding="utf-8")
+        self.assertTrue(notes.isascii(), "release notes must be ASCII only")
+        self.assertIsNone(LOCAL_PATH.search(notes))
+        self.assertIn("## install", notes)
+        self.assertIn("reap install github.com/khimaros/sextant", notes)
+        self.assertIn("SHA256SUMS", notes)
+        self.assertIn("## quick start", notes)
+
+    def test_publish_uses_release_notes(self):
+        publish = self.text.split("\n  publish:\n", 1)[1]
+        self.assertIn("actions/checkout@", publish)
+        self.assertIn(".github/release-notes.md", publish)
+        self.assertIn("--notes", publish)
+        self.assertIn("--generate-notes", publish)
+
+    def test_reap_compatible_linux_tarballs(self):
+        self.assertIn("x86_64-unknown-linux-musl", self.text)
+        self.assertIn("aarch64-unknown-linux-musl", self.text)
+        self.assertIn("sextant-$(DIST_TAG)-$(DIST_TARGET)", self.makefile)
+        self.assertIn(".tar.gz", self.makefile)
+
+    def test_make_build_retains_release_binary(self):
+        build_block = self.makefile.split("\nbuild:", 1)[1].split("\n", 2)[1]
+        self.assertIn("--release", build_block)
+        clean_block = self.makefile.split("\nclean-intermediates:", 1)[1].split(
+            "\n#", 1
+        )[0]
+        self.assertIn("target/debug", clean_block)
+        self.assertIn(".fingerprint", clean_block)
+
+    def test_makefile_explicit_prerequisites_and_mise_pins(self):
+        self.assertIn("\nprecommit: lint build test", self.makefile)
+        self.assertIn("\nrelease: dist dist-checksums", self.makefile)
+        self.assertIn("\ntest-e2e: build", self.makefile)
+        mise = (REPO_ROOT / "mise.toml").read_text(encoding="utf-8")
+        self.assertTrue(mise.isascii())
+        self.assertNotIn('"latest"', mise, "pin explicit tool versions in mise.toml")
+        tools = tomllib.loads(mise).get("tools", {})
+        for tool in ("rust", "python", "uv"):
+            self.assertIn(tool, tools)
 
 
 if __name__ == "__main__":

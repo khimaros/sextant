@@ -1,175 +1,80 @@
-# sextant
+# <img src="docs/media/icon.svg" alt="" width="40"> sextant
 
-cross-platform control software and firmware for PaletteGear and MonogramCC
+host control software, simulator, and experimental AVR firmware for PaletteGear and MonogramCC modular controllers.
 
-evolved from **ambit** and **ambit-firmware**, now beyond feature parity.
+![sextant dark OLED modular controller simulator](docs/media/hero.png)
 
-## what it is
+status: active | tags: hardware, embedded, desktop
 
-palette / monogram devices are modular controllers: magnetically-connected
-dials, buttons, sliders, and a base with a small screen, all daisy-chained over
-an internal I2C bus and exposed to the host as a USB CDC serial device. sextant
-talks that protocol from the host, maps component input to actions (HID keys,
-MIDI notes, shell commands, profile switches, LED colors), parses paletteapp
-`.plp` configuration, renders a device-free gui simulator, and drives LED demos.
+PaletteGear and MonogramCC controllers snap together dials, buttons, sliders, and a screen over magnetic links, but the vendor apps are closed and leave Linux behind. sextant speaks both USB protocols directly in pure Rust (`nusb`) from a single binary, pairing `.plp` profile switching and HID/MIDI mapping with an offline simulator.
 
-sextant is primarily host software. an alternative AVR firmware for the device
-base also lives here, but it is early and HIGHLY EXPERIMENTAL -- see
-[firmware](#firmware-experimental).
+## features
 
-## install
+- **PaletteGear and MonogramCC USB support**: speaks legacy JSON (`16D0:09F8`) and `0x7E`-framed msgpack (`0483:A2C5`) over pure-Rust USB without `libusb`.
+- **profiles and actions**: parses PaletteApp `.plp` configs with multi-profile switching, cycle/trigger/accumulate/delta behaviors, LED colors, and shell commands (`${SEXTANT_CONFIG}`, `%AMBIT_VALUE%`).
+- **device-free simulator**: dark OLED GUI (`--device simulator --display`) rendering `expertkit`, `prokit`, `base-only`, and `monogram` layouts with keyboard input injection.
+- **HID, MIDI, and screen assets**: programs USB HID keymaps and MIDI notes onto devices, converts PNG icons to 4bpp `.raw` bitmaps, and uploads them to base screen slots.
+- **protocol inspector and LED demos**: decodes live input events or offline usbmon `.pcapng` captures (`tools inspect`) and drives `sinebow`, `lavalamp`, and `lightshow` demos.
 
-each tagged release attaches prebuilt archives for linux (`x86_64` and `aarch64`
-static musl) and macos (`aarch64` and `x86_64`), plus a sorted `SHA256SUMS`
-file. install with [reap](https://github.com/khimaros/reap):
+## quick start
 
-```
-reap install https://github.com/khimaros/sextant
-```
+install a prebuilt Linux or macOS binary via [reap](https://github.com/khimaros/reap) (or download an archive and verify `SHA256SUMS` from [GitHub Releases](https://github.com/khimaros/sextant/releases)):
 
-or download an archive manually, verify its checksum, and extract `sextant` onto
-your PATH:
-
-```
-tag=v0.2.0
-target=x86_64-unknown-linux-musl
-archive=sextant-${tag}-${target}.tar.gz
-base=https://github.com/khimaros/sextant/releases/download/${tag}
-curl -LO "$base/$archive"
-curl -LO "$base/SHA256SUMS"
-grep "$archive" SHA256SUMS | sha256sum -c -
-tar -xzf "$archive"
-install -Dm755 "sextant-${tag}-${target}/sextant" ~/.local/bin/sextant
+```sh
+reap install github.com/khimaros/sextant
+sextant init                                      # seed ~/.config/sextant once
+sextant connect --display --device simulator      # launch the GUI with no hardware
 ```
 
-then run `sextant init` once to extract the default profiles and helper scripts
-into `~/.config/sextant` (sextant reads them from there), and `sextant connect
---display --device simulator` to try the gui with no hardware. other platforms
-build from source (below).
+`sextant init` extracts the bundled profiles, helper scripts, and screen assets into `~/.config/sextant` (`$XDG_CONFIG_HOME/sextant` when set) without overwriting user edits unless `--force` is passed.
 
 ## usage
 
-the binary is `sextant <subcommand>`; the top-level subcommands are `devices`,
-`connect`, `profiles`, and `init`, plus four grouped families:
+all commands auto-detect the first attached controller, accept `--device VENDOR:PRODUCT` / `--device-index N`, or run against the fake backend with `--device simulator`:
 
-- `demo {sinebow,lavalamp,lightshow}` -- led demos (add `--display` to watch in
-  the gui).
-- `map {hid,midi}` -- program hid / midi mappings onto a device.
-- `resource {convert,display,upload}` -- convert / display screen images, or
-  upload them to a device (`upload N.raw N.png ...`, slot from the filename stem;
-  `.png` converted; no args uploads the bundled base images).
-- `tools {console,inspect,benchmark,probe,reboot-bootloader,headless}` --
-  developer, debugging, and device-servicing tools (`headless` is the test-only
-  scriptable mode).
-
-`sextant devices` lists the connected palette / monogram devices and their type,
-each with a leading `[N]` index, plus the always-available `simulator`; the
-device-driving commands auto-detect the
-first connected device, or take an explicit `--device VENDOR:PRODUCT` and/or
-`--device-index N` to pick the nth row of that listing (`--device` narrows the
-listing to that id first). `sextant profiles` lists the profile sets in the
-configuration home (see below) selectable with `--profiles`.
-anywhere a command talks to a device, `--device
-simulator` (or a `_simulator` make variant) runs it against an in-memory fake
-device instead, tuned by the `simulator options` flags (`--fake-layout`,
-`--fake-firmware`). e.g.:
-
-```
-sextant --device simulator --fake-layout prokit demo sinebow
-sextant resource convert in.png out.raw
+```sh
+sextant devices                                              # list attached controllers + simulator
+sextant profiles                                             # list profile sets in ~/.config/sextant
+sextant connect --profiles multifunction-buttons             # run headless input/keepalive loop
+sextant connect --display --device simulator --fake-layout monogram
+sextant demo sinebow --display --device simulator            # watch an LED demo in the GUI
+sextant map hid --config ~/.config/sextant/profiles/hidmap.plp
+sextant resource convert icon.png 23.raw                     # encode 128x128 PNG to device .raw
+sextant tools inspect                                        # decode live inputs (or pass a .pcapng)
 ```
 
-### configuration home
+in the GUI window, `Tab` rotates the layout (and core screen), digit keys or `PageUp`/`PageDown` select modules, arrows and `Space` drive simulated inputs, and `?` toggles the keybinding overlay.
 
-sextant reads its profiles and screen assets from the configuration home,
-`~/.config/sextant` (`$XDG_CONFIG_HOME/sextant` when set). the binary only
-carries these as a seed; `sextant init` mirrors them into the home. it is a
-required first step -- device commands refuse until it has run:
+## architecture
 
-```
-sextant init          # extract profiles + helper scripts + assets (keeps edits)
-sextant init --force  # overwrite with the bundled versions
-```
-
-once seeded, edit `~/.config/sextant/profiles/<name>/*.plp` to customize a set;
-`--profiles <name>` loads it from there and `sextant profiles` lists what is
-present. the shipped `executeCommand` bindings reference
-`${SEXTANT_CONFIG}/scripts/...`, which expands to the home regardless of where
-you run `sextant`; inside an argv, `${SEXTANT_CONFIG}` is the home, `${NAME}` is
-an environment variable, and `%AMBIT_VALUE%` is the live input value (also passed
-as the `AMBIT_VALUE` env var).
-
-`sextant connect --display` renders the live attached device; `sextant connect --display
---device simulator` instead drives a built-in `--fake-layout` on the in-memory
-fake device (expertkit, prokit, base-only, monogram), e.g. `sextant connect --display
---device simulator --fake-layout monogram` shows the monogram core / tri-dial /
-orbiter with no hardware. the monogram modules are
-placed in their physical screen-upright arrangement (core vertical on the right,
-orbiter upper-left, tri-dial below), with each module's per-cell magnetic
-connectors and attachment point drawn and the base / core usb port marked; both
-device families render this way. `Tab` rotates the whole setup,
-including the live core screen. press `?` for an on-screen keybinding overlay.
-
-the monogram core / tri-dial / orbiter are decoded so each sub-control binds on
-its own: per-button presses, per-knob rotation, and the orbiter's joystick axes.
-to learn or extend an unrecognized control, `sextant inspect` walks you through
-exercising each one and prints a decoded line per input event (raw registers,
-what changed, and the input types derived; `=> (unrecognized)` marks a nonzero
-input nothing models yet, `=> (neutral)` the all-zero reset a delta control
-sends after a move). `sextant inspect > capture.txt` saves a clean log to share.
-on exit it prints a deduplicated summary: per control the event count and value
-range, plus each component's raw register activity (which exposes channels no
-input type decodes yet).
-
-`sextant inspect <file.pcapng>` runs the same analysis offline on a usbmon
-capture, decoding both directions: the input summary and the host->device
-output commands (e.g. monogram led writes as `set_module i=<i> field=<f>`). the
-lower-level `--debug` flag instead dumps every message both directions
-(e.g. `sextant --debug run`).
-
-## build from source
-
-```
-make            # build the host workspace (default target)
-make help       # list every target
-make test       # rust unit + integration tests
-make test-e2e   # python end-to-end tests
+```text
+PaletteGear / MonogramCC USB  (or --device simulator)
+  -> sextant-usb (nusb) | sextant-fake (in-memory emulator)
+  -> sextant-core (JSON/msgpack codec, layout tree, behaviors, controller)
+  -> HID / MIDI / shell commands / LEDs / screen / sextant-sim GUI
 ```
 
-## firmware (experimental)
+sextant is a Rust workspace (`sextant-core`, `sextant-fake`, `sextant-usb`, `sextant-sim`, `sextant-cli`, and `no_std` `sextant-failsafe`) evolved from the Python `ambit` and C `ambit-firmware` projects.
 
-> work in progress -- HIGHLY EXPERIMENTAL. the alternative AVR firmware for the
-> at90usb1286 in the device base is under active development. it has NOT been
-> verified on hardware, and most device features (usb-cdc, led pwm, the json
-> command set) are not implemented yet. do not flash a device you care about.
+caveats:
+- prebuilt releases target Linux (`x86_64`/`aarch64` static musl) and macOS (`aarch64`/`x86_64`); Windows is not targeted.
+- the alternative `at90usb1286` AVR firmware in [firmware/](firmware/README.md) is early and HIGHLY EXPERIMENTAL -- it has NOT been verified on hardware; do not flash a device you care about.
+- the Monogram Orbiter third joystick channel and press-framing center are not yet modeled (see [docs/monogram-protocol.md](docs/monogram-protocol.md)).
 
-the firmware is built failsafe-first: the foremost goal is a bulletproof
-bootloader so a device can never be bricked during an update (R35). the
-never-brick decision is host-tested, but on-hardware verification on a teensy++
-2.0 / dev board is mandatory before any real flash. it is a separate nightly +
-avr build (`make firmware`, `make firmware-hex`), excluded from the host
-workspace.
+## development
 
-see [firmware/README.md](firmware/README.md) for the build, the never-brick
-design, and the verify-before-you-flash checklist; ROADMAP.md phase 7 tracks
-status.
+toolchains are pinned in [mise.toml](mise.toml):
 
-## documentation
+```sh
+mise install
+make                      # build stripped release binary (target/release/sextant)
+make lint                 # cargo fmt --check + clippy -D warnings
+make test                 # rust tests + workflow and media validation
+make test-e2e             # python end-to-end suite via uv
+make precommit            # full pre-commit gate (lint + build + test)
+make media                # regenerate docs/media/hero.png via xvfb-run
+make release              # package static musl archive + SHA256SUMS into dist/
+make clean-intermediates  # prune debug and build intermediates, keeping release binary
+```
 
-- [REQUIREMENTS.md](REQUIREMENTS.md) -- the user-facing surface that must not regress
-- [DESIGN.md](DESIGN.md) -- architecture, wire protocol, and the firmware failsafe
-- [docs/monogram-protocol.md](docs/monogram-protocol.md) -- the monogram CC wire protocol and input model
-- [ROADMAP.md](ROADMAP.md) -- phased plan and current status
-- [CONTRIBUTING.md](CONTRIBUTING.md) -- build, test, and style workflow
-- [firmware/README.md](firmware/README.md) -- the avr firmware and never-brick design
-
-## origins
-
-ported from the python `ambit` and C `ambit-firmware` projects. the port keeps
-all user-facing functionality while simplifying the implementation (one binary
-with subcommands instead of 19 scripts, trait-based device abstraction instead of
-duck typing, no code-generated simulator variants).
-
-## license
-
-GPL-3.0-or-later, inherited from ambit. see [LICENSE](LICENSE).
+see [REQUIREMENTS.md](REQUIREMENTS.md), [DESIGN.md](DESIGN.md), [docs/monogram-protocol.md](docs/monogram-protocol.md), [ROADMAP.md](ROADMAP.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [firmware/README.md](firmware/README.md). licensed under GPL-3.0-or-later ([LICENSE](LICENSE)).
